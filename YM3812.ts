@@ -32,7 +32,6 @@ let channels: Channel[] = Array.from({ length: YM3812_NUM_CHANNELS }, () => ({
 
 // Instrument Level / Virtual
 const PATCH_PROC_CONF = 0; // Specifies the processor and desired processor configuration
-const PATCH_NOTE_NUMBER = 1; // Indicates the pitch to use when playing as a drum sound
 const PATCH_PEG_INIT_LEVEL = 2; // Initial pitch shift before attack begins (Virtual setting - none of the YM chips have this by default)
 const PATCH_PEG_ATTACK = 3; // Pitch Envelope Attack (Virtual setting - none of the YM chips have this by default)
 const PATCH_PEG_RELEASE = 4; // Pitch Envelope Release (Virtual setting - none of the YM chips have this by default)
@@ -62,6 +61,12 @@ const PATCH_DETUNE_FINE = 23;
 const PATCH_DETUNE_GROSS = 24;
 const PATCH_SSGENV_ENABLE = 25;
 const PATCH_SSGENV_WAVEFORM = 26;
+
+// Percussion
+export const DRUM_CHANNEL = 10;
+export const FIRST_DRUM_NOTE = 35;
+export const NUM_DRUMS = 47;
+export const NUM_MELODIC = 128;
 
 // operator register map. op_map[ch][op], op=0 -> modulator, op=1 -> carrier
 let op_map = [
@@ -97,7 +102,7 @@ function send_data(addr: number, val: number) {
     if (err) {
       console.error("Error on write:", err.message);
     } else {
-      console.log("Sent bytes:", buf);
+      // console.log("Sent bytes:", buf);
     }
   });
 }
@@ -264,7 +269,14 @@ const YM3812 = {
     channels[ch].state_change_timestamp = Date.now();
     YM3812.ch_play_note(ch, midi_note);
   },
-  patch_note_off: (patch_id: number, midi_note: number) => {
+  patch_note_off: (drumChannel: number, patch_id: number, midi_note: number) => {
+    if (drumChannel != null) {
+      channels[drumChannel].state_change_timestamp = Date.now(); // Save the time that the state changed
+      channels[drumChannel].note_state = false; // Indicate that the note is currently off
+      YM3812.reg_ch_keyon(drumChannel, 0); // Turn off any channels associated with the midiNote
+      return;
+    }
+
     for (let ch = 0; ch < YM3812_NUM_CHANNELS; ch++) {
       if (
         channels[ch].patch_id == patch_id &&
@@ -273,7 +285,6 @@ const YM3812 = {
         channels[ch].state_change_timestamp = Date.now(); // Save the time that the state changed
         channels[ch].note_state = false; // Indicate that the note is currently off
         YM3812.reg_ch_keyon(ch, 0); // Turn off any channels associated with the midiNote
-        // break;
       }
     }
   },

@@ -1,7 +1,11 @@
 import midi = require("@julusian/midi");
-import YM3812 from "./YM3812";
+import YM3812, { DRUM_CHANNEL, FIRST_DRUM_NOTE, NUM_DRUMS, NUM_MELODIC } from "./YM3812";
 
 let channel_patch_map = Array(16).fill(0); // 默认都用 patch 0
+
+// 用来追踪当前活跃的鼓 note
+// key = midi note, value = { ch: 声道号, backup: 原旋律 patch }
+let activeDrums: Record<number, { ch: number, backup: number }> = {};
 
 // 创建 MIDI 输入实例
 const input = new midi.Input();
@@ -13,7 +17,6 @@ for (let i = 0; i < portCount; i++) {
   console.log(`${i}: ${input.getPortName(i)}`);
 }
 
-// 打开第一个端口（可改成你想要的）
 if (portCount > 0) {
   input.openPort(0);
   console.log(`Opened MIDI port 0: ${input.getPortName(0)}`);
@@ -28,21 +31,47 @@ if (portCount > 0) {
     switch (command) {
       case 0x90: // Note On
         if (velocity > 0) {
+          if (channel + 1 === DRUM_CHANNEL) {
+            // 计算鼓对应的 patch
+            const drumIndex = (note - FIRST_DRUM_NOTE) % NUM_DRUMS + NUM_MELODIC;
+            // 分配一个声道
+            const ch = YM3812.get_next_ch();
+            // 保存这个 note 的信息（用于 Note Off 恢复）
+            activeDrums[note] = {
+              ch,
+              backup: channel_patch_map[ch],
+            };
+            // 设置 patch 并开音
+            channel_patch_map[ch] = drumIndex;
+            YM3812.patch_note_on(drumIndex, 1);
+            break;
+          }
+          // 普通旋律
           YM3812.patch_note_on(channel_patch_map[channel], note);
         }
         break;
 
       case 0x80: // Note Off
-        YM3812.patch_note_off(channel_patch_map[channel], note);
+        if (channel + 1 === DRUM_CHANNEL) {
+          const drum = activeDrums[note];
+          if (drum) {
+            // 恢复原始旋律 patch
+            channel_patch_map[drum.ch] = drum.backup;
+            // 关掉这个鼓
+            YM3812.patch_note_off(drum.ch, channel_patch_map[drum.ch], 1);
+            delete activeDrums[note];
+          }
+          break;
+        }
+        // 普通旋律
+        YM3812.patch_note_off(null, channel_patch_map[channel], note);
         break;
 
       case 0xb0: // Control Change
         if (note === 0) {
           console.log(`Bank Select MSB: ${velocity}`);
-          // 保存 bank[channel].msb = velocity
         } else if (note === 32) {
           console.log(`Bank Select LSB: ${velocity}`);
-          // 保存 bank[channel].lsb = velocity
         } else {
           console.log(
             `ControlChange: control=${note}, value=${velocity}, channel=${channel}`
@@ -52,7 +81,7 @@ if (portCount > 0) {
 
       case 0xc0: // Program Change
         console.log(`ProgramChange: channel=${channel}, program=${note}`);
-        channel_patch_map[channel] = note; // 结合 bank 信息来选真正的 patch
+        channel_patch_map[channel] = note;
         break;
 
       default:
