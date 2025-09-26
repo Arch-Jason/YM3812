@@ -31,6 +31,7 @@ if (portCount > 0) {
     switch (command) {
       case 0x90: // Note On
         if (velocity > 0) {
+          const aug_velocity = Math.min(127, Math.trunc(velocity * 2));
           if (channel + 1 === DRUM_CHANNEL) {
             // 计算鼓对应的 patch
             const drumIndex = (note - FIRST_DRUM_NOTE) % NUM_DRUMS + NUM_MELODIC;
@@ -43,11 +44,13 @@ if (portCount > 0) {
             };
             // 设置 patch 并开音
             channel_patch_map[ch] = drumIndex;
-            YM3812.patch_note_on(drumIndex, 1);
+            YM3812.patch_note_on(drumIndex, 1, aug_velocity);
             break;
           }
           // 普通旋律
-          YM3812.patch_note_on(channel_patch_map[channel], note);
+          YM3812.patch_note_on(channel_patch_map[channel], note, aug_velocity);
+
+          console.log(`Channel: ${channel}, Note: ${note}, Velocity: ${aug_velocity}`)
         }
         break;
 

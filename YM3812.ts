@@ -21,6 +21,7 @@ interface Channel {
   midi_note: number;
   note_state: boolean;
   state_change_timestamp: number;
+  velocity: number
 }
 
 let channels: Channel[] = Array.from({ length: YM3812_NUM_CHANNELS }, () => ({
@@ -28,6 +29,7 @@ let channels: Channel[] = Array.from({ length: YM3812_NUM_CHANNELS }, () => ({
   midi_note: -1,
   note_state: false,
   state_change_timestamp: Date.now(),
+  velocity: 127
 }));
 
 // Instrument Level / Virtual
@@ -163,39 +165,46 @@ const YM3812 = {
     send_data(
       0xc0 + ch,
       ((patch_data[patch_id][PATCH_FEEDBACK] >> 4) << 1) |
-        (patch_data[patch_id][PATCH_ALGORITHM] >> 6)
+      (patch_data[patch_id][PATCH_ALGORITHM] >> 6)
     );
     for (let op = 0; op < 2; op++) {
       const mem_offset = op_map[ch][op];
       const patch_offset = PATCH_OP_SETTINGS * op;
+      let op_level: number;
+
+      if ((patch_data[patch_id][PATCH_ALGORITHM] == 0) && (op == 0)) {
+        op_level = patch_data[patch_id][patch_offset + PATCH_LEVEL] >> 1;
+      } else {
+        op_level = 63 - ((127 - patch_data[patch_id][patch_offset + PATCH_LEVEL]) * channels[ch].velocity) >> 8;
+      }
 
       send_data(
         0x20 + mem_offset,
         ((patch_data[patch_id][patch_offset + PATCH_TREMOLO] >> 6) << 7) | // Compose Tremolo, vibrato, percussive envelope
-          ((patch_data[patch_id][patch_offset + PATCH_VIBRATO] >> 6) << 6) | // envelope scaling flags along with frequency
-          ((patch_data[patch_id][patch_offset + PATCH_PERCUSSIVE_ENV] >> 6) <<
-            5) | // multiple into a single 8-bit register value
-          ((patch_data[patch_id][patch_offset + PATCH_ENV_SCALING] >> 6) << 4) | // and send to the YM3812
-          ((patch_data[patch_id][patch_offset + PATCH_FREQUENCY_MULT] >> 3) <<
-            0)
+        ((patch_data[patch_id][patch_offset + PATCH_VIBRATO] >> 6) << 6) | // envelope scaling flags along with frequency
+        ((patch_data[patch_id][patch_offset + PATCH_PERCUSSIVE_ENV] >> 6) <<
+          5) | // multiple into a single 8-bit register value
+        ((patch_data[patch_id][patch_offset + PATCH_ENV_SCALING] >> 6) << 4) | // and send to the YM3812
+        ((patch_data[patch_id][patch_offset + PATCH_FREQUENCY_MULT] >> 3) <<
+          0)
       );
 
       send_data(
         0x40 + mem_offset,
-        ((patch_data[patch_id][patch_offset + PATCH_LEVEL_SCALING] >> 5) << 6) | // Compose level scaling and level value for the left
-          (patch_data[patch_id][patch_offset + PATCH_LEVEL] >> 1)
-      ); // Output channel and send to the LEFT YM3812
+        ((patch_data[patch_id][patch_offset + PATCH_LEVEL_SCALING] >> 5) << 6) |
+        op_level
+      );
       send_data(
         0x60 + mem_offset,
         ((patch_data[patch_id][patch_offset + PATCH_ATTACK] >> 3) << 4) | // Compose attack and decay settings into a single
-          ((patch_data[patch_id][patch_offset + PATCH_DECAY] >> 3) << 0)
+        ((patch_data[patch_id][patch_offset + PATCH_DECAY] >> 3) << 0)
       ); // 8-bit register and send to YM3812
       send_data(
         0x80 + mem_offset,
         (0xf -
           ((patch_data[patch_id][patch_offset + PATCH_SUSTAIN_LEVEL] >> 3) <<
             4)) | // Compose sustain level (inverted) and release rate settings into a single
-          ((patch_data[patch_id][patch_offset + PATCH_RELEASE_RATE] >> 3) << 0)
+        ((patch_data[patch_id][patch_offset + PATCH_RELEASE_RATE] >> 3) << 0)
       ); // 8-bit register and send to YM3812
       send_data(
         0xe0 + mem_offset,
@@ -247,7 +256,7 @@ const YM3812 = {
     }
     return on_ch; // Return the channel that has been ON the longest
   },
-  patch_note_on: (patch_id: number, midi_note: number) => {
+  patch_note_on: (patch_id: number, midi_note: number, velocity: number) => {
     let ch: number | undefined;
 
     // 先找是否已经有 channel 播放这个音符
@@ -267,6 +276,7 @@ const YM3812 = {
     channels[ch].midi_note = midi_note;
     channels[ch].note_state = true;
     channels[ch].state_change_timestamp = Date.now();
+    channels[ch].velocity = velocity;
     YM3812.ch_play_note(ch, midi_note);
   },
   patch_note_off: (drumChannel: number, patch_id: number, midi_note: number) => {
